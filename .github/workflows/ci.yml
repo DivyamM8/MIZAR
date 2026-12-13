@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 4 * * 1"  # weekly, so new advisories are caught without a push
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.13", "3.14"]
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: backend/requirements.lock
+
+      - name: Install
+        run: pip install -c requirements.lock -e ".[dev]"
+
+      - name: Tests
+        run: pytest -q
+
+      - name: Lint and format
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Type check
+        run: mypy
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      # Fails the build if a pinned dependency has a published vulnerability.
+      - name: Python dependencies
+        run: |
+          pip install pip-audit
+          pip-audit -r backend/requirements.lock --progress-spinner off
+
+      - name: npm dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=moderate
+
+  package:
+    # Builds the wheel the way scripts/install.sh does, installs it into a
+    # clean environment and checks the running app, including its local-only
+    # protections.
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Build wheel
+        run: scripts/build.sh
+
+      - name: Install into a clean environment
+        run: |
+          python -m venv /tmp/mizar
+          /tmp/mizar/bin/pip install -c dist/constraints.txt dist/mizar-*.whl
+          /tmp/mizar/bin/mizar --version
+
+      - name: Smoke test
+        run: |
+          export MIZAR_DATA_DIR="$(mktemp -d)" MIZAR_PORT=8730
+          /tmp/mizar/bin/mizar serve > serve.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8730/ && break; sleep 1; done
+          base=http://127.0.0.1:8730
+          code() { curl -s -o /dev/null -w "%{http_code}" "$@"; }
+          token=$(curl -sf $base/ | sed -n 's/.*name="mizar-token" content="\([^"]*\)".*/\1/p')
+          test ${#token} -ge 32
+          # a foreign Host header (DNS rebinding) is refused
+          test "$(code -H 'Host: attacker.example' $base/api/cases)" = 400
+          # state-changing requests need the per-launch token
+          body='{"name":"CI smoke","analyst_name":"ci"}'
+          test "$(code -H 'Content-Type: application/json' -d "$body" $base/api/cases)" = 401
+          test "$(code -H "x-mizar-token: $token" -H 'Content-Type: application/json' -d "$body" $base/api/cases)" = 201
+          curl -sf $base/api/cases | grep -q "CI smoke"
+          ! grep -iE '"level": "(ERROR|CRITICAL)"|Traceback' serve.log
+
+      - name: Server log
+        if: failure()
+        run: cat serve.log || true

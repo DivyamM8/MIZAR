@@ -1,5 +1,7 @@
 # MIZAR
 
+[![CI](https://github.com/DivyamM8/MIZAR/actions/workflows/ci.yml/badge.svg)](https://github.com/DivyamM8/MIZAR/actions/workflows/ci.yml)
+
 Local log analysis and investigation tool for SOC analysts, incident
 responders, and digital forensic investigators.
 
