@@ -1,4 +1,9 @@
-# MIZAR
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/logo-dark.svg">
+    <img src="docs/logo/logo-light.svg" alt="MIZAR" height="100">
+  </picture>
+</h1>
 
 [![CI](https://github.com/DivyamM8/MIZAR/actions/workflows/ci.yml/badge.svg)](https://github.com/DivyamM8/MIZAR/actions/workflows/ci.yml)
 
